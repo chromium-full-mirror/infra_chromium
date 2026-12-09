@@ -999,7 +999,7 @@ def builder(
         ),
     ]
 
-    # Add the custom metric if alerts are enabled for the builder or if it
+    # Add the custom metrics if alerts are enabled for the builder or if it
     # mirrors other builders; alerts should be enabled for a builder if it
     # mirrors any builders that enable alerts but information about whether the
     # mirrored builders are alerting isn't accessible at this point. At the
@@ -1007,19 +1007,24 @@ def builder(
     # would be too late to add a metric using buildbucket.custom_metric and
     # would instead require having to duplicate the logic use for transforming a
     # buildbucket.custom_metric to its equivalent protobuf. To avoid that, add
-    # the metric if the builder has mirrors: the builder won't be reported by
-    # the metric unless it has the alerts_enabled property set, which the
+    # the metrics if the builder has mirrors: the builder won't be reported by
+    # the metrics unless it has the alerts_enabled property set, which the
     # builder_config generator will do if appropriate.
     if library_settings.enable_alerts_configuration and (alerts_enabled or mirrors):
-        custom_metrics.append(
+        alerts_enabled_predicates = [
+            "has(build.input.properties.alerts_enabled)",
+            'string(build.input.properties.alerts_enabled) == "true"',
+        ]
+        custom_metrics.extend([
             buildbucket.custom_metric(
                 name = "/chrome/infra/browser/builds/alerts_enabled_count",
-                predicates = [
-                    "has(build.input.properties.alerts_enabled)",
-                    'string(build.input.properties.alerts_enabled) == "true"',
-                ],
+                predicates = alerts_enabled_predicates,
             ),
-        )
+            buildbucket.custom_metric(
+                name = "/chrome/infra/browser/builds/alerts_enabled_max_age_scheduled",
+                predicates = alerts_enabled_predicates,
+            ),
+        ])
 
     kwargs["custom_metrics"] = args.listify(
         custom_metrics,

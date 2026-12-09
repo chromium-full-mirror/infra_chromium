@@ -851,6 +851,8 @@ def _set_builder_config_property(ctx):
             builder_properties = json.decode(builder.properties)
 
             if builder_properties.get("alerts_enabled", False):
+                if "*" not in builder.allowed_property_overrides and "alerts_enabled" not in builder.allowed_property_overrides:
+                    builder.allowed_property_overrides.append("alerts_enabled")
                 alerting_builders.append("{}/{}".format(bucket_name, builder_name))
 
             # Builders that don't set src-side builder configs
@@ -906,6 +908,8 @@ def _set_builder_config_property(ctx):
                             builder_ids_in_scope_for_testing.append(builder_id)
                         if node.props.alerts_enabled and maybe_enable_alerts and "alerts_enabled" not in builder_properties:
                             builder_properties["alerts_enabled"] = True
+                            if "*" not in builder.allowed_property_overrides and "alerts_enabled" not in builder.allowed_property_overrides:
+                                builder.allowed_property_overrides.append("alerts_enabled")
                             alerting_builders.append("{}/{}".format(bucket_name, builder_name))
                         encountered[node_id] = True
 
