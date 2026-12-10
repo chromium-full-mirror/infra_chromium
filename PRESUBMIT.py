@@ -20,3 +20,7 @@ def CheckPatchFormatted(input_api, output_api):
         output_api,
         result_factory=output_api.PresubmitError,
     )
+
+
+def CheckRuff(input_api, output_api):
+    return input_api.canned_checks.RunRuff(input_api, output_api)
