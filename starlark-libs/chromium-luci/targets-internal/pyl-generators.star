@@ -164,6 +164,8 @@ def _generate_swarming_values(formatter, swarming):
         formatter.add_line("'io_timeout': {},".format(swarming.io_timeout_sec))
     if swarming.idempotent != None:
         formatter.add_line("'idempotent': {},".format(swarming.idempotent))
+    if swarming.wait_for_capacity != None:
+        formatter.add_line("'wait_for_capacity': {},".format(swarming.wait_for_capacity))
     if swarming.named_caches:
         formatter.open_scope("'named_caches': [")
         for cache in swarming.named_caches:
@@ -174,6 +176,8 @@ def _generate_swarming_values(formatter, swarming):
         formatter.close_scope("],")
     if swarming.service_account:
         formatter.add_line("'service_account': '{}',".format(swarming.service_account))
+    if swarming.extra_suffix:
+        formatter.add_line("'extra_suffix': '{}',".format(swarming.extra_suffix))
 
 def _generate_mixin_values(formatter, mixin):
     """Generate the pyl definitions for mixin fields.
