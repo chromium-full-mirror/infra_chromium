@@ -762,6 +762,75 @@ def _targets_spec(bc_state, nodes):
         return None
     return targets_spec
 
+def _record_cq_test_location_filters(
+        cq_builders_by_test_name_by_cq_group_name,
+        builder_cq_groups,
+        builder_key,
+        test_name,
+        test_location_filters):
+    """Records a builder's location_filters for a CQ test suite.
+
+    Each builder maps to either:
+      * None: the suite runs unconditionally on this try builder (at least one
+        non-ci_only occurrence on a mirrored CI builder has no location_filters).
+      * A non-empty set of regexp strings: the union of location_filters across
+        all mirrored CI builder occurrences for this try builder.
+    """
+    for group_name in builder_cq_groups:
+        cq_builders_by_test_name = cq_builders_by_test_name_by_cq_group_name.setdefault(group_name, {})
+        builders_for_test = cq_builders_by_test_name.setdefault(test_name, {})
+        if builder_key not in builders_for_test:
+            builders_for_test[builder_key] = set(test_location_filters) if test_location_filters else None
+        elif not test_location_filters:
+            # An unconditional occurrence overrides any previously recorded
+            # location_filters for this try builder.
+            builders_for_test[builder_key] = None
+        elif builders_for_test[builder_key] != None:
+            builders_for_test[builder_key] = builders_for_test[builder_key].union(test_location_filters)
+
+def _generate_cq_tests_md(project, cq_builders_by_test_name):
+    """Generates Markdown listing CQ test suites and their builders.
+
+    Args:
+        project: The LUCI project name (e.g. "chromium", "chrome").
+        cq_builders_by_test_name: A dict mapping test_name to a dict of
+            {(bucket_name, builder_name): set[str] | None}, where None means
+            the suite runs unconditionally on that builder.
+    """
+    parts = ["# List of CQ test suites\n\n"]
+    for test_name, cq_builders_for_test in sorted(cq_builders_by_test_name.items()):
+        parts.append("\n### {}\n".format(test_name))
+
+        # Sort by (builder_name, bucket_name).
+        sorted_builders = sorted(
+            cq_builders_for_test.items(),
+            key = lambda item: (item[0][1], item[0][0]),
+        )
+        for (bucket, name), location_filters in sorted_builders:
+            name_query = '"name = \\"{name}\\""'.format(name = name)
+            file_atom = "file:/{}/.*\\.star$".format(bucket)
+            definition_url = codesearch.query_for_project(project, file_atom, name_query)
+            builder_url = "https://ci.chromium.org/ui/p/{project}/builders/{bucket}/{name}".format(
+                project = project,
+                bucket = bucket,
+                name = name,
+            )
+            parts.append("* [{name}]({builder_url}) ([definition]({definition_url}))\n".format(
+                name = name,
+                builder_url = builder_url,
+                definition_url = definition_url,
+            ))
+            if location_filters:
+                parts.append("  * Location filters:\n")
+                for f in sorted(location_filters):
+                    title = "//" + f.lstrip("/")
+                    url = codesearch.location_filter_url(project, f)
+                    parts.append("    * [`{title}`]({url})\n".format(
+                        title = title,
+                        url = url,
+                    ))
+    return "".join(parts)
+
 def _set_builder_config_property(ctx):
     builder_config_nodes = graph.children(keys.project(), _BUILDER_CONFIG.kind)
     if not builder_config_nodes:
@@ -959,7 +1028,8 @@ def _set_builder_config_property(ctx):
                     for group, builder in sorted([(b.props.builder_group, b.key.id) for b in mirroring_builders])
                 ]
 
-            builder_cq_groups = cq_groups_by_builder_name.get((bucket_name, builder_name), [])
+            builder_key = (bucket_name, builder_name)
+            builder_cq_groups = cq_groups_by_builder_name.get(builder_key, [])
 
             targets_spec = _targets_spec(bc_state, targets_spec_nodes)
             if targets_spec:
@@ -979,15 +1049,13 @@ def _set_builder_config_property(ctx):
                                 for test in tests:
                                     if test.get("ci_only"):
                                         continue
-                                    for group_name in builder_cq_groups:
-                                        cq_builders_by_test_name = cq_builders_by_test_name_by_cq_group_name.setdefault(group_name, {})
-                                        builder_list = cq_builders_by_test_name.setdefault(test["name"], [])
-                                        builder_info = {
-                                            "name": builder.name,
-                                            "bucket": bucket_name,
-                                        }
-                                        if builder_info not in builder_list:
-                                            builder_list.append(builder_info)
+                                    _record_cq_test_location_filters(
+                                        cq_builders_by_test_name_by_cq_group_name,
+                                        builder_cq_groups,
+                                        builder_key,
+                                        test["name"],
+                                        test.get("location_filters"),
+                                    )
                     json_file = "{}/{}/{}/targets/{}.json".format(
                         _chromium_luci.per_builder_outputs_settings().root_dir,
                         bucket_name,
@@ -1112,31 +1180,7 @@ def _set_builder_config_property(ctx):
 
     for cq_group_name, file_path in library_settings.cq_groups_to_generate_test_coverage_files.items():
         cq_builders_by_test_name = cq_builders_by_test_name_by_cq_group_name.get(cq_group_name, {})
-        md_content = "# List of CQ test suites\n\n"
-        for test_name, cq_builders_for_test in sorted(cq_builders_by_test_name.items()):
-            md_content += "\n### {}\n".format(test_name)
-            sorted_builders = sorted(cq_builders_for_test, key = lambda builder_item: builder_item["name"])
-            for builder in sorted_builders:
-                name = builder["name"]
-                bucket = builder["bucket"]
-                name_query = '"name = \\"{name}\\""'.format(name = name)
-                file_atom = "file:/{}/.*\\.star$".format(bucket)
-                if project == "chrome":
-                    definition_url = codesearch.internal_query(file_atom, name_query)
-                else:
-                    definition_url = codesearch.public_query(file_atom, name_query)
-                builder_url = "https://ci.chromium.org/ui/p/{project}/builders/{bucket}/{name}".format(
-                    project = project,
-                    bucket = bucket,
-                    name = name,
-                )
-                md_content += ("* [{name}]({builder_url}) ([definition]({definition_url}))\n").format(
-                    name = name,
-                    builder_url = builder_url,
-                    definition_url = definition_url,
-                )
-
-        ctx.output[file_path] = md_content
+        ctx.output[file_path] = _generate_cq_tests_md(project, cq_builders_by_test_name)
 
     # Print the mega CQ bots to a txt file for debugging / parsing purposes.
     # TODO(crbug.com/40282038): Can delete this when CV full supports custom
